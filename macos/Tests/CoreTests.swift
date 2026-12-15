@@ -4,7 +4,7 @@ import CoreGraphics
 @main
 struct CoreTests {
     struct Fixture: Decodable {
-        struct Operation: Decodable { let type: String, source: Int; let target: Int? }
+        struct Operation: Decodable { let type: String, source: Int; let target: Int?; let text: String? }
         let name: String, initial: String, incoming: String?, addToFront: Bool?, expected: [String]
         let operations: [Operation]?
     }
@@ -20,6 +20,7 @@ struct CoreTests {
             try store.commit(BlockStore.parse(fixture.initial), keepingExisting: false)
             for operation in fixture.operations ?? [] {
                 switch operation.type {
+                case "edit": try store.edit(operation.source, text: operation.text!)
                 case "move": store.move(operation.source, toBoundary: operation.target!)
                 case "remove": store.remove(operation.source)
                 case "merge": try store.merge(operation.source, into: operation.target!)
@@ -36,6 +37,10 @@ struct CoreTests {
         do { try store.commit(["Y"], keepingExisting: true); fatalError("Block cap not enforced") }
         catch BlockStore.Problem.tooMany { expect(store.items.count == BlockStore.maxBlocks && store.items.first == "X", "Oversized addition is atomic") }
         try store.commit([String(repeating: "x", count: BlockStore.maxCharacters - 1), "y"], keepingExisting: false)
+        for invalid in ["  ", "yy"] {
+            do { try store.edit(1, text: invalid); fatalError("Invalid edit accepted") }
+            catch { expect(store.items.last == "y", "Failed edit preserves blocks") }
+        }
         do { try store.merge(1, into: 0); fatalError("Merge cap not enforced") }
         catch BlockStore.Problem.tooLong { expect(store.items.count == 2 && store.items.last == "y", "Oversized merge is atomic") }
         do { _ = try BlockStore.parse(" \t\r\n　"); fatalError("Accepted whitespace capture") }

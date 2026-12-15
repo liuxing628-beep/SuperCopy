@@ -4,6 +4,12 @@
 
 Capture an Excel row or selected text, split it into reusable blocks, and click a block to paste it at your text cursor. SuperCopy runs in the Windows system tray or macOS menu bar and opens an adaptive panel beside your mouse pointer.
 
+## Edit a block and remember shortcuts (both platforms)
+
+- Release the panel shortcut, then hold **Shift** and left-click a block. **Enter** saves, **Shift+Enter** inserts a line break, and **Esc** cancels. The editor closes without pasting. Reopen the panel to use the edited block. Multiline edits stay in one block. Empty or whitespace-only edits are rejected.
+- **Remember shortcuts and mouse button** is on by default. After both steps are complete, the next launch restores the capture shortcut and the panel shortcut or mouse button in the background. If a shortcut is unavailable, open Settings and choose a new one. Uncheck this option to clear the saved bindings and keep using the current ones until exit.
+- Settings are stored per user under `HKCU\Software\SuperCopy` on Windows or in app preferences on macOS. Blocks and edits remain in memory only.
+
 ## Quick start (Windows)
 
 1. Download the Windows ZIP from [Releases](https://github.com/liuxing628-beep/SuperCopy/releases/latest), extract it, and run **SuperCopy.exe**. Windows 10/11 with **.NET Framework 4.8** is required. No app installation is needed.
@@ -15,9 +21,9 @@ Capture an Excel row or selected text, split it into reusable blocks, and click 
 7. **Right-click a block to remove it** from the saved set. The panel stays open and immediately rearranges the remaining blocks. Only the clicked occurrence is removed when there are duplicates. Removing the last block closes the empty panel. Deletion does not change the clipboard or send paste input.
 8. Open the panel again to reuse the saved set. Ordinary copying or clipboard changes from another app do not replace it. Double-click the system tray icon to open Settings and change shortcuts. Closing Settings hides it after setup; **Exit SuperCopy** fully exits the app and releases all bindings.
 
-There are no automatically registered capture or panel shortcuts. Ctrl+C and Ctrl+V are reserved for native copy/paste, and the capture and panel shortcuts must differ. The app reports unavailable combinations so you can choose another. Shortcuts and mouse bindings apply only until exit.
+There are no preset shortcuts. Ctrl+C and Ctrl+V are reserved for native copy/paste, and the capture and panel shortcuts must differ. The app reports unavailable combinations so you can choose another.
 
-To update from an earlier release, exit the old copy from the system tray, extract the new package, and start the new executable. Bind your mouse button again.
+To update from an earlier release, exit the old copy from the system tray, extract the new package, and start the new executable. When upgrading from v1.8 or earlier, set up your bindings once.
 
 ## Quick start (macOS)
 
@@ -26,7 +32,7 @@ To update from an earlier release, exit the old copy from the system tray, extra
 3. Record the capture shortcut first (for example, **⌃⇧C**). Record a different panel shortcut (for example, **⌃⇧V**) or bind a middle, right, or side mouse button. Click **Run in background**.
 4. Select text or Excel cells, press and release your capture shortcut, and choose **Add to front**, **Replace all**, or **Cancel**. The choice opens beside the pointer on the source screen when the source window is available to macOS Accessibility.
 5. Place the text cursor in the destination app, open the block panel, and left-click a block to paste. Right-click removes it. Drag to an edge or gap to reorder; hold over the middle of another block until it turns green to merge. Drag near the top/bottom of a long panel to scroll.
-6. The clipboard icon in the menu bar opens Settings or lets you quit. **View saved blocks** from the menu is copy-only. As on Windows, blocks and bindings are held in memory until exit.
+6. The clipboard icon in the menu bar opens Settings or lets you quit. **View saved blocks** from the menu is copy-only. Blocks are held in memory until exit.
 
 On updates, quit the old copy before replacing it. If macOS no longer recognizes its permissions after replacement, remove the old Accessibility entry and enable the updated app. The app makes no network requests and only reads the clipboard in response to a capture.
 
@@ -78,7 +84,7 @@ Before pasting, SuperCopy waits for mouse buttons and modifier keys to be releas
 
 All application labels, notifications, status messages, and instructions are in English. The interface uses the platform fonts and font fallback for captured multilingual text. Your captured content is never translated.
 
-Blocks and the mouse binding are kept only in process memory. SuperCopy does not write clipboard history files or make network requests. Exiting clears its saved blocks and binding; the last copied content remains in the Windows clipboard.
+Blocks are kept only in process memory. SuperCopy does not write clipboard history files or make network requests. Exiting clears its saved blocks and releases active shortcuts; the last copied content remains in the Windows clipboard.
 
 ## Build on Windows
 

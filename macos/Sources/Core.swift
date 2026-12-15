@@ -44,6 +44,12 @@ struct BlockStore {
         }
         items = incoming + existing
     }
+    mutating func edit(_ index: Int, text: String) throws {
+        guard items.indices.contains(index), !Self.blank(text) else { throw Problem.empty }
+        let total = items.reduce(0) { $0 + $1.utf16.count }
+        guard total - items[index].utf16.count + text.utf16.count <= Self.maxCharacters else { throw Problem.tooLong }
+        items[index] = text
+    }
     mutating func remove(_ index: Int) {
         if items.indices.contains(index) { items.remove(at: index) }
     }

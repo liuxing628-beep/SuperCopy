@@ -1,5 +1,13 @@
 [
   {
+    "name": "edit only the chosen duplicate and preserve multiline text as one block",
+    "initial": "A\tA\tC",
+    "operations": [{"type": "edit", "source": 1, "text": "  上海\nOffice\t🙂  "}],
+    "incoming": "Next",
+    "addToFront": true,
+    "expected": ["Next", "A", "  上海\nOffice\t🙂  ", "C"]
+  },
+  {
     "name": "natural reading order and whitespace",
     "initial": "  John Smith  \tNew York Office\r\n\t\n上海　项目\u2028Café A\u0085🙂\u2029End",
     "incoming": "new first\tnew second\r\nnew third",

@@ -45,6 +45,8 @@ final class ShortcutRecorder: NSButton {
 }
 
 final class AppController: NSObject, NSApplicationDelegate {
+    private var editor: BlockEditor?
+    private let remember = NSButton(checkboxWithTitle: "Remember shortcuts and mouse button", target: nil, action: nil)
     private var store = BlockStore()
     private let hotkeys = Hotkeys()
     private let mouseHook = MouseHook()
@@ -113,7 +115,11 @@ final class AppController: NSObject, NSApplicationDelegate {
             if let target = self.popupTarget, NSWorkspace.shared.frontmostApplication?.processIdentifier != target.pid { self.closePopup() }
             if let target = self.dialogTarget, NSWorkspace.shared.frontmostApplication?.processIdentifier != target.pid { self.closeDialog() }
         }
-        showSettings()
+        buildSettings()
+        refreshPermissions()
+        if !restoreBindings() || !AXIsProcessTrusted() || (mouseButton != nil && !mouseHookAvailable) {
+            showSettings()
+        }
     }
 
     func applicationDidBecomeActive(_ notification: Notification) { refreshPermissions() }
@@ -130,14 +136,14 @@ final class AppController: NSObject, NSApplicationDelegate {
     @objc private func viewBlocks() { togglePopup(at: NSEvent.mouseLocation, target: nil) }
     @objc private func showSettings() {
         closePopup(); closeDialog()
-        if settings == nil { buildSettings() }
+        if let editor = editor { editor.makeKeyAndOrderFront(nil); return }
         refreshPermissions()
         if #available(macOS 14, *) { NSApp.activate() }
         else { NSApp.activate(ignoringOtherApps: true) }
         settings?.makeKeyAndOrderFront(nil)
     }
     private func buildSettings() {
-        let width: CGFloat = 550, height: CGFloat = 448
+        let width: CGFloat = 550, height: CGFloat = 478
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: width, height: height),
                               styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -173,6 +179,10 @@ final class AppController: NSObject, NSApplicationDelegate {
         place(NSButton(title: "Check permissions", target: self, action: #selector(checkPermissions)), x: 218, y: 81, width: 155)
         background.target = self; background.action = #selector(hideSettings)
         place(background, x: 380, y: 81, width: 152)
+        remember.frame = CGRect(x: 22, y: 445, width: 500, height: 24)
+        remember.target = self; remember.action = #selector(saveBindings)
+        remember.state = UserDefaults.standard.bool(forKey: "SessionOnly") ? .off : .on
+        root.addSubview(remember)
         hint.frame = CGRect(x: 22, y: 14, width: 506, height: 55)
         hint.font = .systemFont(ofSize: 12)
         hint.textColor = .secondaryLabelColor
@@ -185,6 +195,31 @@ final class AppController: NSObject, NSApplicationDelegate {
         }
         settings = window
         syncSettings()
+    }
+    @objc private func saveBindings() {
+        let defaults = UserDefaults.standard
+        defaults.set(remember.state != .on, forKey: "SessionOnly")
+        guard remember.state == .on, let capture = captureBinding?.shortcut else {
+            defaults.removeObject(forKey: "Bindings")
+            return
+        }
+        let saved = SavedBindings(capture: capture, panel: panelBinding?.shortcut, mouse: mouseButton)
+        if saved.isValid, let data = try? JSONEncoder().encode(saved) { defaults.set(data, forKey: "Bindings") }
+    }
+    private func restoreBindings() -> Bool {
+        guard remember.state == .on, let data = UserDefaults.standard.data(forKey: "Bindings"),
+              let saved = try? JSONDecoder().decode(SavedBindings.self, from: data), saved.isValid,
+              assign(saved.capture, capture: true) else { return false }
+        captureRecorder.shortcut = saved.capture
+        if let panel = saved.panel {
+            guard assign(panel, capture: false) else { return false }
+            panelRecorder.shortcut = panel
+        } else {
+            mouseButton = saved.mouse
+            syncSettings()
+        }
+        report("Restored your shortcuts.", toast: false)
+        return true
     }
     @objc private func hideSettings() {
         learnUntil = nil
@@ -238,6 +273,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         if capture { captureBinding = (shortcut, id) }
         else { panelBinding = (shortcut, id); mouseButton = nil }
         syncSettings()
+        saveBindings()
         report(capture ? "Capture shortcut set. Now choose how to open the panel." : "Shortcuts ready. Click Run in background to start.", toast: false)
         return true
     }
@@ -257,13 +293,14 @@ final class AppController: NSObject, NSApplicationDelegate {
         }
     }
     private func handleMouse(_ button: Int, at point: CGPoint) -> Bool {
+        if editor != nil { return false }
         if let deadline = learnUntil, ProcessInfo.processInfo.systemUptime < deadline, (1...4).contains(button) {
             learnUntil = nil
             DispatchQueue.main.async { [weak self] in
                 guard let self = self else { return }
                 if let binding = self.panelBinding { self.hotkeys.remove(binding.id) }
                 self.panelBinding = nil; self.panelRecorder.shortcut = nil
-                self.mouseButton = button; self.syncSettings()
+                self.mouseButton = button; self.syncSettings(); self.saveBindings()
                 self.report("Mouse button set. Click Run in background to start.", toast: false)
             }
             return true
@@ -282,6 +319,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         if let dialog = dialog, !dialog.panel.frame.contains(point) { closeDialog() }
     }
     private func hotkey(_ id: UInt32) {
+        if editor != nil { return }
         if id == 1 { closePopup(); closeDialog(); learnUntil = nil; return }
         if id == 2 {
             dialog?.selected?(.add)
@@ -374,7 +412,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         dialog.panel.orderOut(nil)
     }
     private func togglePopup(at point: CGPoint, target: InputTarget?) {
-        guard !busy, dialog == nil else { return }
+        guard !busy, editor == nil, dialog == nil else { return }
         if popup != nil { closePopup(); return }
         guard !store.items.isEmpty else { report("No blocks yet. Select text and use your capture shortcut."); return }
         toast?.orderOut(nil); toast = nil
@@ -397,6 +435,17 @@ final class AppController: NSObject, NSApplicationDelegate {
             let text = store.items[index]
             closePopup()
             paste(text, target: target)
+        case .edit(let index):
+            guard store.items.indices.contains(index) else { return }
+            closePopup()
+            let window = BlockEditor(index: index, text: store.items[index], anchor: NSEvent.mouseLocation)
+            editor = window
+            window.commit = { [weak self] value in
+                try self?.store.edit(index, text: value)
+                self?.report("Block updated.", toast: false)
+            }
+            window.finished = { [weak self] in self?.editor = nil }
+            window.present()
         case .remove(let index): store.remove(index); updateBlocks()
         case .move(let source, let boundary): store.move(source, toBoundary: boundary); updateBlocks()
         case .merge(let source, let target):

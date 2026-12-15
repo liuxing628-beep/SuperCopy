@@ -14,6 +14,11 @@ class Tests
     {
         CheckSharedFixtures();
         var store = new BlockStore();
+        store.Replace("A\tB");
+        foreach (var invalidEdit in new[] { "  ", new string('X', BlockStore.MaxCharacters) }) {
+            try { store.Edit(1, invalidEdit); throw new Exception("Invalid edit accepted"); }
+            catch (ArgumentException) { Expect(store.Items.SequenceEqual(new[] { "A", "B" }), "Failed edit preserves blocks"); }
+        }
         store.Replace("名称\t数量\t价格\r\n摄像头\t12\t99.50\r\n");
         Expect(store.Items.SequenceEqual(new[] { "名称", "数量", "价格", "摄像头", "12", "99.50" }), "Excel TSV/CRLF");
         store.Replace("  第一段\n\n第二段\t第三段　第四段\u00a0第五段  ");
@@ -257,6 +262,7 @@ class Tests
                     int source = step.GetProperty("source").GetInt32();
                     switch (step.GetProperty("type").GetString())
                     {
+                        case "edit": store.Edit(source, step.GetProperty("text").GetString()); break;
                         case "move": store.Move(source, step.GetProperty("target").GetInt32()); break;
                         case "remove": store.RemoveAt(source); break;
                         case "merge": store.Merge(source, step.GetProperty("target").GetInt32()); break;

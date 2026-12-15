@@ -1,4 +1,5 @@
 using System;
+using Microsoft.Win32;
 using System.ComponentModel;
 using System.Globalization;
 using System.Drawing;
@@ -29,6 +30,8 @@ namespace SuperCopy
 
     internal sealed class MainForm : Form
     {
+        private readonly CheckBox remember = new CheckBox { Checked = true, AutoSize = true, Left = 288, Top = 224, Text = "Remember shortcuts and mouse button" };
+        private volatile bool editing;
         private readonly BlockStore store = new BlockStore();
         private readonly NotifyIcon tray;
         private readonly Label status;
@@ -81,11 +84,11 @@ namespace SuperCopy
             learnButton = new Button { Left = 24, Top = 217, Width = 246, Height = 36, Text = "Or bind a mouse button", Enabled = false };
             binding = new Label { Left = 24, Top = 270, Width = 632, Height = 55, ForeColor = Color.FromArgb(29, 78, 216) };
             var note = new Label { Left = 24, Top = 329, Width = 632, Height = 65, ForeColor = Color.DimGray,
-                Text = "Use Ctrl or Alt with a key (Shift is optional). Shortcuts apply until you exit.\nCapture: add to front or replace all. Split on tabs / line breaks.\nClick: paste · Drag edges: reorder · Hold on a block: merge · Right-click: remove." };
+                Text = "Use Ctrl or Alt with a key (Shift is optional). Shift+click a block to edit.\nCapture: add to front or replace all. Split on tabs / line breaks.\nClick: paste · Drag edges: reorder · Hold on a block: merge · Right-click: remove." };
             var hide = new Button { Left = 24, Top = 406, Width = 200, Height = 36, Text = "Run in background" };
             var quit = new Button { Left = 242, Top = 406, Width = 200, Height = 36, Text = "Exit SuperCopy" };
             status = new Label { Left = 24, Top = 455, Width = 632, Height = 54, Text = "Step 1: click the capture field and press your preferred shortcut." };
-            Controls.AddRange(new Control[] { captureBox, captureApply, panelBox, panelApply, binding, note, learnButton, hide, quit, status });
+            Controls.AddRange(new Control[] { captureBox, captureApply, panelBox, panelApply, binding, note, remember, learnButton, hide, quit, status });
             captureBox.ValidationMessage += delegate(string message) { status.Text = message; };
             panelBox.ValidationMessage += delegate(string message) { status.Text = message; };
             captureApply.Click += delegate { UseCaptureShortcut(); };
@@ -110,14 +113,60 @@ namespace SuperCopy
             timer.Tick += Tick;
             Load += delegate {
                 mouseListener = new MouseListener(hookProc);
+                RestoreBindings();
+                remember.CheckedChanged += delegate { SaveBindings(); };
                 timer.Start();
                 UpdateBinding();
             };
-            Shown += delegate { captureBox.Focus(); };
+            Shown += delegate { if (setupComplete) Hide(); else if (captureHotkey == null) captureBox.Focus(); else panelBox.Focus(); };
             FormClosing += delegate(object sender, FormClosingEventArgs e) {
                 if (!exiting && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; CancelLearning();
                     if (setupComplete) Hide(); else status.Text = "Complete both setup steps, or click Exit SuperCopy."; }
             };
+        }
+        private const string SettingsPath = @"HKEY_CURRENT_USER\Software\SuperCopy";
+        private void SaveBindings()
+        {
+            try {
+                // One value so a keyboard-to-mouse switch cannot leave a stale second binding.
+                if (!remember.Checked) { Registry.SetValue(SettingsPath, "Bindings", "off"); return; }
+                if (!setupComplete || captureHotkey == null) {
+                    Registry.SetValue(SettingsPath, "Bindings", "");
+                    return;
+                }
+                string panel = panelHotkey == null ? "0," + (int)trigger : panelHotkey.Modifiers + "," + panelHotkey.Key;
+                Registry.SetValue(SettingsPath, "Bindings", captureHotkey.Modifiers + "," + captureHotkey.Key + "," + panel);
+            } catch (Exception ex) { Notify("Could not update saved shortcuts: " + ex.Message); }
+        }
+        private void RestoreBindings()
+        {
+            try {
+                string saved = Registry.GetValue(SettingsPath, "Bindings", "") as string;
+                if (String.IsNullOrEmpty(saved)) return;
+                if (saved == "off") { remember.Checked = false; return; }
+                string[] fields = saved.Split(',');
+                uint cm, ck, pm, pk;
+                string error;
+                if (fields.Length != 4 || !uint.TryParse(fields[0], out cm) || !uint.TryParse(fields[1], out ck)
+                    || !uint.TryParse(fields[2], out pm) || !uint.TryParse(fields[3], out pk)
+                    || !Hotkey.IsValid(cm, ck, out error)
+                    || (pm == 0 ? ButtonName((MouseButtons)pk) == "Not bound" : !Hotkey.IsValid(pm, pk, out error)))
+                    throw new FormatException("Choose both shortcuts again.");
+                captureBox.Candidate = new Hotkey(cm, ck);
+                captureBox.Text = ShortcutBox.DisplayName(captureBox.Candidate);
+                if (!InstallShortcut(1, captureBox.Candidate, null)) return;
+                captureHotkey = captureBox.Candidate; registered = true;
+                panelBox.Enabled = panelApply.Enabled = learnButton.Enabled = true;
+                if (pm == 0) trigger = (MouseButtons)pk;
+                else {
+                    panelBox.Candidate = new Hotkey(pm, pk);
+                    panelBox.Text = ShortcutBox.DisplayName(panelBox.Candidate);
+                    if (!InstallShortcut(2, panelBox.Candidate, null)) return;
+                    panelHotkey = panelBox.Candidate; alternateRegistered = true;
+                }
+                setupComplete = true;
+                status.Text = "Restored your shortcuts. Ready to capture.";
+            } catch (Exception ex) { status.Text = "Could not restore shortcuts: " + ex.Message; }
         }
         private bool InstallShortcut(int id, Hotkey candidate, Hotkey previous)
         {
@@ -144,6 +193,7 @@ namespace SuperCopy
             panelBox.Enabled = panelApply.Enabled = learnButton.Enabled = true;
             UpdateBinding();
             status.Text = "Capture shortcut saved. Step 2: choose a keyboard shortcut or bind a mouse button.";
+            if (setupComplete) SaveBindings();
             panelBox.Focus();
         }
         private void UsePanelShortcut()
@@ -155,7 +205,7 @@ namespace SuperCopy
             if (!InstallShortcut(2, panelBox.Candidate, panelHotkey)) return;
             panelHotkey = panelBox.Candidate; alternateRegistered = true;
             trigger = MouseButtons.None; setupComplete = true;
-            UpdateBinding(); Hide();
+            UpdateBinding(); Hide(); SaveBindings();
             Notify("Ready. Capture: " + ShortcutBox.DisplayName(captureHotkey) + "; open panel: " + ShortcutBox.DisplayName(panelHotkey) + ".");
         }
         private string PanelName() { return panelHotkey != null ? ShortcutBox.DisplayName(panelHotkey) : ButtonName(trigger); }
@@ -216,6 +266,7 @@ namespace SuperCopy
                 (msg == 0x207 || msg == 0x208) ? MouseButtons.Middle :
                 ((info.Data >> 16) == 1 ? MouseButtons.XButton1 : MouseButtons.XButton2);
             if (up && (swallowed & button) != 0) { swallowed &= ~button; return new IntPtr(1); }
+            if (editing) return Native.CallNextHookEx(IntPtr.Zero, code, message, data);
             if (down && learning)
             {
                 trigger = button;
@@ -224,7 +275,7 @@ namespace SuperCopy
                 QueueUi(delegate {
                     if (alternateRegistered) Native.UnregisterHotKey(Handle, 2);
                     alternateRegistered = false; panelHotkey = null; setupComplete = true;
-                    CancelLearning(); Hide();
+                    CancelLearning(); Hide(); SaveBindings();
                     Notify("Ready. Capture: " + ShortcutBox.DisplayName(captureHotkey) + "; open panel: " + ButtonName(trigger) + ".");
                 });
                 return new IntPtr(1);
@@ -247,6 +298,7 @@ namespace SuperCopy
         }
         protected override void WndProc(ref Message m)
         {
+            if (m.Msg == 0x0312 && editing) return;
             if (m.Msg == 0x0312 && (m.WParam.ToInt32() == 1 || m.WParam.ToInt32() == 2) && Visible && ContainsFocus) {
                 var box = ActiveControl as ShortcutBox;
                 if (box != null) {
@@ -360,7 +412,7 @@ namespace SuperCopy
         private void FailCapture(string message) { capturing = false; Notify(message); }
         private void ShowBlocks(Point position, IntPtr target)
         {
-            if (learning || choosing) return;
+            if (learning || choosing || editing) return;
             if (!setupComplete) { Notify("Complete both shortcut setup steps first."); return; }
             if (capturing || pendingWrite != null || pendingPaste) { Notify("The clipboard is busy. Please open the panel again in a moment."); return; }
             if (popup != null) { popup.Close(); return; }
@@ -373,6 +425,12 @@ namespace SuperCopy
                 pasteTarget = target == Handle ? IntPtr.Zero : target;
                 pendingWrite = text;
                 writeDeadline = DateTime.UtcNow.AddSeconds(2);
+            };
+            window.Edited += delegate(int index) {
+                editing = true;
+                try {
+                    using (var editor = new BlockEditor(store, index, Cursor.Position)) editor.ShowDialog();
+                } finally { editing = false; }
             };
             window.Removed += delegate(int index) {
                 store.RemoveAt(index);

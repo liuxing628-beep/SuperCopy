@@ -74,6 +74,15 @@ namespace SuperCopy
             }
             Items = result;
         }
+        internal void Edit(int index, string text)
+        {
+            if (index < 0 || index >= Items.Length) throw new ArgumentOutOfRangeException("index");
+            if (String.IsNullOrWhiteSpace(text)) throw new ArgumentException("Enter some text or cancel the edit.");
+            long total = text.Length - Items[index].Length;
+            foreach (string item in Items) total += item.Length;
+            if (total > MaxCharacters) throw new ArgumentException("The saved blocks would exceed 2,000,000 characters.");
+            Items[index] = text;
+        }
         internal void RemoveAt(int index)
         {
             if (index < 0 || index >= Items.Length) throw new ArgumentOutOfRangeException("index");

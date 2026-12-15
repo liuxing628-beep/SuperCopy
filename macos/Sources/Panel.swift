@@ -81,7 +81,7 @@ final class BlocksPanel {
         footer.font = .systemFont(ofSize: 11)
         footer.textColor = .secondaryLabelColor
         footer.frame = CGRect(x: 12, y: 7, width: root.bounds.width - 24, height: 34)
-        footer.stringValue = "Click: paste · Right-click: remove\nDrag edges: reorder · Hold over center: merge"
+        footer.stringValue = "Click: paste · Shift+click: edit · Right-click: remove\nDrag edges: reorder · Hold over center: merge"
         scroll.frame = CGRect(x: 0, y: 47, width: root.bounds.width, height: max(1, root.bounds.height - 78))
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
@@ -103,13 +103,14 @@ final class BlocksPanel {
 }
 
 final class BlockCanvas: NSView {
-    enum Action { case paste(Int), remove(Int), move(Int, Int), merge(Int, Int) }
+    enum Action { case paste(Int), edit(Int), remove(Int), move(Int, Int), merge(Int, Int) }
     var action: ((Action) -> Void)?
     private(set) var items: [String] = []
     private var previews: [String] = []
     private(set) var layout = TileLayout(sizes: [], width: 1, gap: 8)
     private let pad: CGFloat = 9, gap: CGFloat = 8
     private var hover: Int?
+    private var editClick = false
     private var rightStart: Int?
     private var drag: DragSession?
     private var point = CGPoint.zero
@@ -178,6 +179,7 @@ final class BlockCanvas: NSView {
     override func mouseDown(with event: NSEvent) {
         cancelDrag()
         let p = eventPoint(event)
+        editClick = event.modifierFlags.contains(.shift)
         if let index = hit(p) { drag = DragSession(source: index, start: p); point = p }
     }
     override func mouseDragged(with event: NSEvent) {
@@ -195,7 +197,7 @@ final class BlockCanvas: NSView {
         let drop = drag?.drop(inside: visibleRect.contains(p), hit: hit(p), boundary: layout.insertion(documentPoint(p)), now: now)
         cancelDrag()
         switch drop {
-        case .paste(let i): action?(.paste(i))
+        case .paste(let i): action?(editClick ? .edit(i) : .paste(i))
         case .move(let source, let boundary): action?(.move(source, boundary))
         case .merge(let source, let target): action?(.merge(source, target))
         default: break

@@ -2,7 +2,13 @@ import AppKit
 import ApplicationServices
 import Carbon.HIToolbox
 
-struct Shortcut: Equatable {
+struct Shortcut: Equatable, Codable {
+    var isValid: Bool {
+        let allowed = UInt32(cmdKey | controlKey | optionKey | shiftKey)
+        guard keyCode <= 127, keyCode != UInt32(kVK_Escape), modifiers & ~allowed == 0,
+              modifiers & UInt32(cmdKey | controlKey | optionKey) != 0, !label.isEmpty else { return false }
+        return modifiers != UInt32(cmdKey) || ![kVK_ANSI_C, kVK_ANSI_V, kVK_ANSI_Q, kVK_Tab].contains(Int(keyCode))
+    }
     let keyCode: UInt32
     let modifiers: UInt32
     let label: String
@@ -22,8 +28,6 @@ struct Shortcut: Equatable {
             mods |= UInt32(mask); name += symbol
         }
         let code = UInt32(event.keyCode)
-        guard code != UInt32(kVK_Escape) else { return nil }
-        if mods == UInt32(cmdKey) && [kVK_ANSI_C, kVK_ANSI_V, kVK_ANSI_Q, kVK_Tab].contains(Int(code)) { return nil }
         let special: [Int: String] = [kVK_Space: "Space", kVK_Tab: "Tab", kVK_Return: "Return",
             kVK_LeftArrow: "←", kVK_RightArrow: "→", kVK_UpArrow: "↑", kVK_DownArrow: "↓",
             kVK_Delete: "⌫", kVK_F1: "F1", kVK_F2: "F2", kVK_F3: "F3", kVK_F4: "F4",
@@ -32,6 +36,18 @@ struct Shortcut: Equatable {
         let character = special[Int(code)] ?? event.charactersIgnoringModifiers?.uppercased() ?? ""
         guard !character.isEmpty, !character.unicodeScalars.contains(where: { $0.value < 32 || (0xE000...0xF8FF).contains($0.value) }) else { return nil }
         keyCode = code; modifiers = mods; label = name + character
+        if !isValid { return nil }
+    }
+}
+
+struct SavedBindings: Codable {
+    let capture: Shortcut
+    let panel: Shortcut?
+    let mouse: Int?
+    var isValid: Bool {
+        guard capture.isValid else { return false }
+        if let panel = panel { return mouse == nil && panel.isValid && panel != capture }
+        return (1...4).contains(mouse ?? -1)
     }
 }
 

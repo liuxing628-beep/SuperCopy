@@ -5,6 +5,42 @@ using System.Windows.Forms;
 
 namespace SuperCopy
 {
+    internal sealed class BlockEditor : Form
+    {
+        private readonly TextBox input;
+        private readonly Button save;
+        internal BlockEditor(BlockStore store, int index, Point anchor)
+        {
+            Text = "SuperCopy · Edit block " + (index + 1);
+            Font = new Font("Segoe UI", 10f);
+            AutoScaleMode = AutoScaleMode.Dpi;
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MaximizeBox = MinimizeBox = false;
+            StartPosition = FormStartPosition.Manual;
+            ClientSize = new Size(490, 290);
+            input = new TextBox { Multiline = true, AcceptsReturn = true, ScrollBars = ScrollBars.Vertical,
+                MaxLength = 0, Text = store.Items[index], Left = 14, Top = 14, Width = 462, Height = 184 };
+            var hint = new Label { Left = 14, Top = 204, Width = 462, Height = 34,
+                Text = "Enter to save · Shift+Enter for a new line · Esc to cancel" };
+            var cancel = new Button { Left = 272, Top = 244, Width = 96, Height = 32, Text = "Cancel", DialogResult = DialogResult.Cancel };
+            save = new Button { Left = 380, Top = 244, Width = 96, Height = 32, Text = "Save" };
+            save.Click += delegate {
+                try { store.Edit(index, input.Text); DialogResult = DialogResult.OK; }
+                catch (ArgumentException ex) { hint.Text = ex.Message; hint.ForeColor = Color.Firebrick; input.Focus(); }
+            };
+            Controls.AddRange(new Control[] { input, hint, cancel, save });
+            CancelButton = cancel;
+            Load += delegate { Bounds = WindowPlacement.NearAnchor(anchor, Size, Screen.FromPoint(anchor).WorkingArea, 10); };
+            Shown += delegate { Activate(); input.Focus(); input.SelectAll(); };
+        }
+        protected override bool ProcessCmdKey(ref Message msg, Keys key)
+        {
+            if (input.Focused && key == Keys.Enter) { save.PerformClick(); return true; }
+            if (input.Focused && key == (Keys.Shift | Keys.Enter)) { input.SelectedText = Environment.NewLine; return true; }
+            return base.ProcessCmdKey(ref msg, key);
+        }
+    }
+
     internal sealed class BlockPopup : Form
     {
         private readonly TileCanvas tiles;
@@ -14,6 +50,7 @@ namespace SuperCopy
         private bool escapeAvailable;
         private bool sized;
         internal event Action<string> Selected;
+        internal event Action<int> Edited;
         internal event Action<int> Removed;
         internal event Action<int, int> Reordered;
         internal event Action<int, int> Merged;
@@ -31,9 +68,13 @@ namespace SuperCopy
             ClientSize = new Size(580, 360);
             title = new Label { Dock = DockStyle.Top, Height = 42, Padding = new Padding(10, 10, 0, 0) };
             footer = new Label { Dock = DockStyle.Bottom, Height = 70, Padding = new Padding(10, 6, 0, 0),
-                ForeColor = Color.DimGray, Text = "Click: paste · Right-click: remove\nEdges: reorder · Center + hold: merge\nDrag near top/bottom to scroll" };
+                ForeColor = Color.DimGray, Text = "Click: paste · Shift+click: edit · Right-click: remove\nEdges: reorder · Center + hold: merge\nDrag near top/bottom to scroll" };
             tiles = new TileCanvas(values) { Dock = DockStyle.Fill, Font = Font };
             tiles.Chosen += Choose;
+            tiles.EditRequested += delegate(int index) {
+                Close();
+                if (Edited != null) Edited(index);
+            };
             tiles.RemoveRequested += delegate(int index) { if (Removed != null) Removed(index); };
             tiles.MoveRequested += delegate(int source, int insertion) { if (Reordered != null) Reordered(source, insertion); };
             tiles.MergeRequested += delegate(int source, int target) { if (Merged != null) Merged(source, target); };
@@ -51,7 +92,7 @@ namespace SuperCopy
             float scale;
             using (Graphics graphics = CreateGraphics()) scale = graphics.DpiX / 96f;
             int maxWidth = Math.Max(1, Math.Min((int)(840 * scale), area.Width - borderWidth - 12));
-            int minWidth = Math.Min(maxWidth, (int)(360 * scale));
+            int minWidth = Math.Min(maxWidth, (int)(390 * scale));
             int bodyWidth = tiles.Prepare(minWidth, maxWidth, scale);
             int bodyHeight = tiles.MeasureHeight(bodyWidth);
             int maxBodyHeight = Math.Max(1, Math.Min((int)(480 * scale),
@@ -104,6 +145,8 @@ namespace SuperCopy
             private int hover = -1, pressed = -1;
             private bool updating;
             private float currentScale = 1f;
+            internal event Action<int> EditRequested;
+            private bool editClick;
             private MouseButtons pressedButton;
             private readonly DragGesture drag = new DragGesture();
             private readonly MergeHover merge = new MergeHover();
@@ -338,6 +381,7 @@ namespace SuperCopy
                 pressedButton = e.Button;
                 pressed = e.Button == MouseButtons.Left || e.Button == MouseButtons.Right ? Hit(e.Location) : -1;
                 if (e.Button == MouseButtons.Left && pressed >= 0) {
+                    editClick = (ModifierKeys & Keys.Shift) != 0;
                     drag.Begin(pressed, e.Location, SystemInformation.DragSize);
                     Capture = true;
                 }
@@ -358,6 +402,7 @@ namespace SuperCopy
                     EndDrag();
                     if (result.Action == DragAction.Merge && MergeRequested != null) MergeRequested(result.Source, result.Target);
                     else if (result.Action == DragAction.Move && MoveRequested != null) MoveRequested(result.Source, result.Insertion);
+                    else if (result.Action == DragAction.Paste && editClick && EditRequested != null) EditRequested(result.Source);
                     else if (result.Action == DragAction.Paste && Chosen != null) Chosen(result.Source);
                 } else if (e.Button == MouseButtons.Right && index >= 0 && index == down && pressedButton == e.Button && RemoveRequested != null)
                     RemoveRequested(index);
